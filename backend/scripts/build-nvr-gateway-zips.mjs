@@ -6,13 +6,17 @@
 // nvr-gateway/ while the shipped zip still had the old broken one) is
 // exactly what caused gateway installs to silently fail before this script
 // existed.
-import { createWriteStream, existsSync, mkdirSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import archiver from 'archiver'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const repoRoot = join(__dirname, '..')
+// This file lives in backend/scripts/, so the project root is TWO levels up.
+// (It used to resolve to backend/, where nvr-gateway/ does not exist, so the
+// script silently skipped the build and the download buttons kept serving
+// whatever stale zip was last committed to public/.)
+const repoRoot = join(__dirname, '..', '..')
 const gatewaySrc = join(repoRoot, 'nvr-gateway')
 const outDir = join(repoRoot, 'public', 'nvr-gateway')
 
@@ -23,11 +27,11 @@ const outDir = join(repoRoot, 'public', 'nvr-gateway')
 const SHARED_FILES = ['README.md', '.gitignore', 'package.json', '.env.example', 'tsconfig.json']
 
 const TARGETS = [
-  { name: 'dvt-nvr-gateway-windows.zip', extra: ['install.ps1', 'uninstall.ps1', 'install.bat', 'discover-wizard.cjs', 'service-install.cjs', 'service-runner.cjs', 'start-gateway.bat', 'stop-gateway.bat'] },
-  { name: 'dvt-nvr-gateway-linux.zip', extra: ['install.sh', 'uninstall.sh'] },
+  { platform: 'windows', name: 'dvt-nvr-gateway-windows.zip', extra: ['install.ps1', 'uninstall.ps1', 'install.bat', 'discover-wizard.cjs', 'service-install.cjs', 'service-runner.cjs', 'start-gateway.bat', 'stop-gateway.bat'] },
+  { platform: 'linux', name: 'dvt-nvr-gateway-linux.zip', extra: ['install.sh', 'uninstall.sh'] },
 ]
 
-function buildZip({ name, extra }) {
+function buildZip({ platform, name, extra }) {
   return new Promise((resolve, reject) => {
     const outPath = join(outDir, name)
     const output = createWriteStream(outPath)
@@ -45,7 +49,21 @@ function buildZip({ name, extra }) {
       // any file a given platform doesn't ship, rather than failing the
       // whole build over an optional file.
       if (!existsSync(filePath)) continue
-      archive.file(filePath, { name: base + file })
+
+      if (platform === 'windows' && /\.(bat|cmd|ps1)$/i.test(file)) {
+        // Windows scripts are shipped with CRLF line endings (cmd.exe is
+        // unreliable with LF-only .bat files) and .ps1 gets a UTF-8 BOM so
+        // Windows PowerShell 5.1 reads any non-ASCII character correctly.
+        // A BOM at the top of a .bat would break its first line, so not there.
+        let text = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '').replace(/\r?\n/g, '\r\n')
+        if (/\.ps1$/i.test(file)) text = '\uFEFF' + text
+        archive.append(text, { name: base + file })
+      } else if (file.endsWith('.sh')) {
+        // So `sudo ./install.sh` works straight after extracting.
+        archive.file(filePath, { name: base + file, mode: 0o755 })
+      } else {
+        archive.file(filePath, { name: base + file })
+      }
     }
     archive.directory(join(gatewaySrc, 'src'), base + 'src')
     archive.finalize()
