@@ -9,7 +9,7 @@ apt-get install -y nodejs npm ffmpeg ca-certificates
 mkdir -p "$INSTALL_DIR" "$SPOOL_DIR"
 cp -a "$(dirname "$0")"/. "$INSTALL_DIR"/
 rm -f "$INSTALL_DIR/install.sh" "$INSTALL_DIR/install.ps1" "$INSTALL_DIR/uninstall.ps1"
-DEFAULT_API_URL="https://cloud-storage-saas-production.up.railway.app"
+DEFAULT_API_URL="https://www.api.dv-technologies.in"
 read -r -p "DVT Solutions API URL [default: $DEFAULT_API_URL]: " API_URL
 API_URL="${API_URL:-$DEFAULT_API_URL}"
 read -r -p "One-time DVT Solutions gateway enrollment code: " ENROLLMENT_CODE

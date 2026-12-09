@@ -26,6 +26,48 @@ const outDir = join(repoRoot, 'public', 'nvr-gateway')
 // (kept out of the original zips too — npm install resolves fresh).
 const SHARED_FILES = ['README.md', '.gitignore', 'package.json', '.env.example', 'tsconfig.json']
 
+// The installers carry a default API address (what the customer's gateway
+// talks to). Take it from the same VITE_API_URL the website itself is built
+// with, so when the backend moves to a new domain the installers follow it
+// automatically instead of silently pointing at the old, dead address (which
+// shows up as "enrollment was not confirmed"). VITE_API_URL looks like
+// https://host/api, but the gateway adds /api/... itself, so that suffix is
+// removed here. Local values (localhost) are ignored so a developer build
+// never bakes a machine-only address into a download.
+function gatewayApiBase() {
+  const raw = (process.env.VITE_API_URL ?? '').trim()
+  if (!/^https?:\/\//i.test(raw)) return null
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    return null
+  }
+  if (['localhost', '127.0.0.1', '::1', '[::1]'].includes(url.hostname)) return null
+  return url.origin + url.pathname.replace(/\/+$/, '').replace(/\/api$/i, '')
+}
+
+const DEFAULT_URL_PATTERNS = {
+  'install.ps1': /(\$DefaultApiUrl\s*=\s*")[^"]*(")/,
+  'install.sh': /(DEFAULT_API_URL=")[^"]*(")/,
+}
+
+function bakeApiUrl(file, text, apiBase) {
+  const pattern = DEFAULT_URL_PATTERNS[file]
+  if (!pattern.test(text)) {
+    console.warn(`WARNING: could not find the default API URL line in ${file}; it keeps whatever address is written there.`)
+    return text
+  }
+  return text.replace(pattern, (_match, before, after) => `${before}${apiBase}${after}`)
+}
+
+const apiBase = gatewayApiBase()
+console.log(
+  apiBase
+    ? `Gateway installers will default to ${apiBase} (from VITE_API_URL).`
+    : 'VITE_API_URL is not set to a public address; installers keep the default address written in install.ps1 / install.sh.'
+)
+
 const TARGETS = [
   { platform: 'windows', name: 'dvt-nvr-gateway-windows.zip', extra: ['install.ps1', 'uninstall.ps1', 'install.bat', 'discover-wizard.cjs', 'service-install.cjs', 'service-runner.cjs', 'start-gateway.bat', 'stop-gateway.bat'] },
   { platform: 'linux', name: 'dvt-nvr-gateway-linux.zip', extra: ['install.sh', 'uninstall.sh'] },
@@ -50,14 +92,21 @@ function buildZip({ platform, name, extra }) {
       // whole build over an optional file.
       if (!existsSync(filePath)) continue
 
-      if (platform === 'windows' && /\.(bat|cmd|ps1)$/i.test(file)) {
-        // Windows scripts are shipped with CRLF line endings (cmd.exe is
-        // unreliable with LF-only .bat files) and .ps1 gets a UTF-8 BOM so
-        // Windows PowerShell 5.1 reads any non-ASCII character correctly.
-        // A BOM at the top of a .bat would break its first line, so not there.
-        let text = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '').replace(/\r?\n/g, '\r\n')
-        if (/\.ps1$/i.test(file)) text = '\uFEFF' + text
-        archive.append(text, { name: base + file })
+      const isWindowsScript = platform === 'windows' && /\.(bat|cmd|ps1)$/i.test(file)
+      const bakesApi = Boolean(apiBase) && file in DEFAULT_URL_PATTERNS
+
+      if (isWindowsScript || bakesApi) {
+        let text = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '')
+        if (bakesApi) text = bakeApiUrl(file, text, apiBase)
+        if (isWindowsScript) {
+          // Windows scripts are shipped with CRLF line endings (cmd.exe is
+          // unreliable with LF-only .bat files) and .ps1 gets a UTF-8 BOM so
+          // Windows PowerShell 5.1 reads any non-ASCII character correctly.
+          // A BOM at the top of a .bat would break its first line, so not there.
+          text = text.replace(/\r?\n/g, '\r\n')
+          if (/\.ps1$/i.test(file)) text = '\uFEFF' + text
+        }
+        archive.append(text, file.endsWith('.sh') ? { name: base + file, mode: 0o755 } : { name: base + file })
       } else if (file.endsWith('.sh')) {
         // So `sudo ./install.sh` works straight after extracting.
         archive.file(filePath, { name: base + file, mode: 0o755 })
