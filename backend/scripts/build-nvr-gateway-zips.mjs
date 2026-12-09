@@ -9,7 +9,7 @@
 import { createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import archiver from 'archiver'
+import { ZipArchive } from 'archiver'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 // This file lives in backend/scripts/, so the project root is TWO levels up.
@@ -77,7 +77,7 @@ function buildZip({ platform, name, extra }) {
   return new Promise((resolve, reject) => {
     const outPath = join(outDir, name)
     const output = createWriteStream(outPath)
-    const archive = archiver('zip', { zlib: { level: 9 } })
+    const archive = new ZipArchive({ zlib: { level: 9 } })
 
     output.on('close', () => resolve(outPath))
     archive.on('warning', (err) => { if (err.code !== 'ENOENT') reject(err) })

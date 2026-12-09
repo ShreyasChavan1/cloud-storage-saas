@@ -90,7 +90,7 @@ if ($ffmpegCheck.ExitCode -ne 0) { throw "The installed FFmpeg binary failed its
 # host (e.g. off Railway to a permanent one), including anyone who downloads
 # this installer from DVT Solutions after that migration but before someone
 # remembers to update and re-package it.
-$DefaultApiUrl = "https://www.api.dv-technologies.in"
+$DefaultApiUrl = "https://api.dv-technologies.in"
 
 # Moved ahead of the enrollment-code prompt (it used to run after it) so
 # that `onvif` and everything else in package.json is already installed by
